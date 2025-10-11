@@ -29,6 +29,7 @@ app.use('/api/orders', orderRoutes);
 app.use('/api/products', productRoutes);
 
 
+
 const razorpay = new Razorpay({
   key_id: process.env.RAZORPAY_KEY_ID, // Add your Razorpay Key ID
   key_secret: process.env.RAZORPAY_KEY_SECRET // Add your Razorpay Key Secret
@@ -123,8 +124,6 @@ app.post('/api/payment/verify', async (req, res) => {
 
     // Here you would save the order to your database
     // await saveOrderToDatabase(order);
-    const newOrder= new Order(order);
-    await order.save;
 
     console.log('Payment verified and order saved:', order.id);
 
@@ -215,11 +214,13 @@ app.post('/api/payment/webhook', (req, res) => {
   }
 });
 
+// Catch-all for undefined routes
 app.use((req, res, next) => {
   const error = new Error(`Not Found - ${req.originalUrl}`);
   error.status = 404;
   next(error);
 });
+
 
 // Centralized error handling
 app.use(errorHandler);
