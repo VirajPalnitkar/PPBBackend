@@ -28,13 +28,6 @@ app.use(express.json()); // Body parser for JSON requests
 app.use('/api/orders', orderRoutes);
 app.use('/api/products', productRoutes);
 
-// Catch-all for undefined routes
-app.use((req, res, next) => {
-  const error = new Error(`Not Found - ${req.originalUrl}`);
-  error.status = 404;
-  next(error);
-});
-
 
 const razorpay = new Razorpay({
   key_id: process.env.RAZORPAY_KEY_ID, // Add your Razorpay Key ID
@@ -222,6 +215,11 @@ app.post('/api/payment/webhook', (req, res) => {
   }
 });
 
+app.use((req, res, next) => {
+  const error = new Error(`Not Found - ${req.originalUrl}`);
+  error.status = 404;
+  next(error);
+});
 
 // Centralized error handling
 app.use(errorHandler);
