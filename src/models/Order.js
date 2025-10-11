@@ -27,7 +27,7 @@ const orderSchema = new mongoose.Schema({
   date: { type: String, required: true }, // YYYY-MM-DD
   status: { type: String, enum: ['pending', 'completed', 'cancelled'], default: 'pending' },
   total: { type: Number, required: true },
-  paymentMethod: { type: String, enum: ['qrCode', 'cod'], required: true },
+  paymentMethod: { type: String, required: true },
   paymentStatus: { type: String, enum: ['paid', 'unpaid'], default: 'unpaid' },
 }, { timestamps: true }); // Adds createdAt and updatedAt
 
