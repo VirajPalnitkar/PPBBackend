@@ -28,6 +28,9 @@ app.use(express.json()); // Body parser for JSON requests
 app.use('/api/orders', orderRoutes);
 app.use('/api/products', productRoutes);
 
+app.head('/health', (req, res) => {
+  res.status(200).end();
+});
 
 
 const razorpay = new Razorpay({
