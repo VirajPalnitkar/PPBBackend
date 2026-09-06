@@ -2,6 +2,7 @@ const express = require('express');
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const cors = require('cors');
+const { sendOrderNotificationEmail } = require('../utils/emailService');
 
 // Initialize Razorpay instance
 const razorpay = new Razorpay({
@@ -100,6 +101,22 @@ app.post('/api/payment/verify', async (req, res) => {
     // await saveOrderToDatabase(order);
 
     console.log('Payment verified and order saved:', order.id);
+
+    // Send notification email to business asynchronously (fire and forget)
+    // This won't block the response and won't crash if email fails
+    sendOrderNotificationEmail({
+      customerName: orderData.customerInfo.name,
+      customerEmail: orderData.customerInfo.email,
+      customerPhone: orderData.customerInfo.phone,
+      orderId: order.id,
+      items: orderData.items,
+      total: orderData.total,
+      shippingAddress: orderData.customerInfo.address,
+    }).catch((err) => {
+      // This catch won't be reached due to error handling in emailService,
+      // but kept for extra safety
+      console.error('Unexpected error in email service:', err);
+    });
 
     res.json({
       success: true,

@@ -1,5 +1,5 @@
 const Order = require('../models/Order');
-const transporter = require('../config/mailer');
+const { sendOrderNotificationEmail } = require('../utils/emailService');
 const generateOrderId = require('../utils/orderIdGenerator'); // If you decide to generate IDs in backend
 
 // @desc    Get all orders
@@ -33,6 +33,23 @@ exports.createOrder = async (req, res, next) => {
 
     const newOrder = new Order(orderData);
     await newOrder.save();
+
+    // Send notification email to business asynchronously (fire and forget)
+    // This won't block the response and won't crash if email fails
+    sendOrderNotificationEmail({
+      customerName: orderData.customerInfo.name,
+      customerEmail: orderData.customerInfo.email,
+      customerPhone: orderData.customerInfo.phone,
+      orderId: newOrder.id,
+      items: orderData.items,
+      total: orderData.total,
+      shippingAddress: orderData.customerInfo.address,
+    }).catch((err) => {
+      // This catch won't be reached due to error handling in emailService,
+      // but kept for extra safety
+      console.error('Unexpected error in email service:', err);
+    });
+
     res.status(201).json(newOrder);
   } catch (error) {
     // Handle validation errors from Mongoose
@@ -112,68 +129,39 @@ exports.deleteOrder = async (req, res, next) => {
   }
 };
 
-// @desc    Send order confirmation email
-// @route   POST /api/orders/send-confirmation
+// @desc    Send order notification email to business (manual trigger)
+// @route   POST /api/orders/send-notification
 // @access  Public
-exports.sendOrderConfirmation = async (req, res, next) => {
-  return res.status(200).json({ success: true, message: 'Order confirmation email sent successfully.' });
-
-  const { customerName, customerEmail, orderId, items, total, shippingAddress } = req.body;
-
-  // Basic validation
-  if (!customerName || !customerEmail || !orderId || !items || !total || !shippingAddress) {
-    const error = new Error('Missing required fields for email confirmation');
-    error.status = 400;
-    return next(error);
-  }
-
-  const businessEmails = [
-    process.env.BUSINESS_EMAIL_1,
-    process.env.BUSINESS_EMAIL_2,
-  ].filter(Boolean); // Filter out any undefined/null values
-
-  if (businessEmails.length === 0) {
-    const error = new Error('Business email addresses not configured in environment variables.');
-    error.status = 500;
-    return next(error);
-  }
-
-  const itemsHtml = items.map(item => `
-    <li>${item.productName} (x${item.quantity}) - $${item.price.toFixed(2)} each</li>
-  `).join('');
-
-  const mailOptions = {
-    from: `"Pranav Foods" <${process.env.EMAIL_USER}>`,
-    to: `${customerEmail}, ${businessEmails.join(', ')}`, // Send to customer and business emails
-    subject: `Order Confirmation - Pranav Foods - Order #${orderId}`,
-    html: `
-      <h2>Order Confirmation for ${customerName}</h2>
-      <p>Thank you for your order from Pranav Foods!</p>
-      <p><strong>Order ID:</strong> ${orderId}</p>
-      <h3>Order Details:</h3>
-      <ul>
-        ${itemsHtml}
-      </ul>
-      <p><strong>Total:</strong> $${total.toFixed(2)}</p>
-      <h3>Shipping Address:</h3>
-      <p>
-        ${shippingAddress.street}<br>
-        ${shippingAddress.city}, ${shippingAddress.state} ${shippingAddress.postalCode}<br>
-        ${shippingAddress.country}
-      </p>
-      <p>Your order status is currently <strong>pending</strong>. We will notify you once it's processed.</p>
-      <p>For any inquiries, please contact us.</p>
-      <p>Best regards,<br>Pranav Foods Team</p>
-    `,
-  };
-
+exports.sendOrderNotification = async (req, res, next) => {
   try {
-    await transporter.sendMail(mailOptions);
-    res.status(200).json({ success: true, message: 'Order confirmation email sent successfully.' });
+    const { customerName, customerEmail, customerPhone, orderId, items, total, shippingAddress } = req.body;
+
+    const emailResult = await sendOrderNotificationEmail({
+      customerName,
+      customerEmail,
+      customerPhone,
+      orderId,
+      items,
+      total,
+      shippingAddress,
+    });
+
+    if (emailResult.success) {
+      res.status(200).json(emailResult);
+    } else {
+      // Still return 200 because order was processed, just log email issue
+      res.status(200).json({
+        ...emailResult,
+        orderProcessed: true,
+      });
+    }
   } catch (error) {
-    console.error('Error sending email:', error);
-    const customError = new Error('Failed to send order confirmation email.');
-    customError.status = 500;
-    next(customError);
+    console.error('Unexpected error in sendOrderNotification:', error);
+    // Don't let unexpected errors crash the app
+    res.status(200).json({
+      success: false,
+      message: 'Order processed, but notification email could not be sent',
+      orderProcessed: true,
+    });
   }
 };
