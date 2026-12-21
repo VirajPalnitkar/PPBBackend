@@ -1,5 +1,3 @@
-const transporter = require('../config/mailer');
-
 const getText = (value) => {
   if (typeof value === 'string') {
     return value.trim();
@@ -109,6 +107,20 @@ const sendOrderNotificationEmail = async (orderData) => {
       };
     }
 
+    const resendApiKey = process.env.RESEND_API_KEY;
+    const sender = process.env.EMAIL_FROM;
+    if (!resendApiKey || !sender) {
+      const missing = [
+        !resendApiKey && 'RESEND_API_KEY',
+        !sender && 'EMAIL_FROM',
+      ].filter(Boolean);
+      console.error(`Resend email configuration missing: ${missing.join(', ')}`);
+      return {
+        success: false,
+        message: `Email configuration missing: ${missing.join(', ')}`,
+      };
+    }
+
     const address =
       shippingAddress && typeof shippingAddress === 'object' && !Array.isArray(shippingAddress)
         ? shippingAddress
@@ -134,10 +146,9 @@ const sendOrderNotificationEmail = async (orderData) => {
       .filter(Boolean)
       .join('');
 
-    // Prepare mail options - ONLY send to business emails
     const mailOptions = {
-      from: `"Pranav Foods" <${process.env.EMAIL_USER}>`,
-      to: businessEmails.map((email) => email.trim()).join(', '),
+      from: sender,
+      to: businessEmails.map((email) => email.trim()),
       subject: orderIdText
         ? `New Order Received - Order #${orderIdText}`
         : 'New Order Notification',
@@ -181,11 +192,12 @@ const sendOrderNotificationEmail = async (orderData) => {
     await sendMailWithRetry(mailOptions);
 
     console.log(
-      `Order notification email sent successfully${orderIdText ? ` for Order ID: ${orderIdText}` : ''}`
+      `Order notification email accepted by Resend${orderIdText ? ` for Order ID: ${orderIdText}` : ''}`
     );
     return {
       success: true,
-      message: 'Order notification email sent to business',
+      message: 'Order notification email accepted by Resend for delivery',
+      id: responseData.id,
     };
   } catch (error) {
     // Log error but don't throw - this prevents app crash
