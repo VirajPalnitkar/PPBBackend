@@ -19,27 +19,6 @@ const escapeHtml = (value) =>
 const formatMoney = (value) =>
   typeof value === 'number' && Number.isFinite(value) ? `$${value.toFixed(2)}` : '';
 
-const sendMailWithRetry = async (mailOptions) => {
-  const maxAttempts = 3;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    try {
-      return await transporter.sendMail(mailOptions);
-    } catch (error) {
-      const isConnectionTimeout =
-        error &&
-        error.command === 'CONN' &&
-        (error.code === 'ETIMEDOUT' || error.message === 'Connection timeout');
-
-      if (!isConnectionTimeout || attempt === maxAttempts) {
-        throw error;
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, attempt * 500));
-    }
-  }
-};
-
 const formatItemRow = (item) => {
   if (!item || typeof item !== 'object' || Array.isArray(item)) {
     return '';
@@ -188,8 +167,33 @@ const sendOrderNotificationEmail = async (orderData) => {
       `,
     };
 
-    // Send email
-    await sendMailWithRetry(mailOptions);
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(mailOptions),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    const responseBody = await response.text();
+    let responseData;
+    try {
+      responseData = responseBody ? JSON.parse(responseBody) : {};
+    } catch {
+      responseData = {};
+    }
+
+    if (!response.ok) {
+      const providerMessage =
+        typeof responseData.message === 'string'
+          ? responseData.message
+          : `Resend API returned HTTP ${response.status}`;
+      const error = new Error(providerMessage);
+      error.status = response.status;
+      throw error;
+    }
 
     console.log(
       `Order notification email accepted by Resend${orderIdText ? ` for Order ID: ${orderIdText}` : ''}`
@@ -203,8 +207,7 @@ const sendOrderNotificationEmail = async (orderData) => {
     // Log error but don't throw - this prevents app crash
     console.error('Error sending order notification email:', {
       error: error.message,
-      code: error.code,
-      command: error.command,
+      status: error.status,
       stack: error.stack,
     });
 
