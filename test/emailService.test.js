@@ -5,22 +5,12 @@ const { sendOrderNotificationEmail } = require('../src/utils/emailService');
 const originalFetch = global.fetch;
 let sentRequest;
 
-let sentMail;
-let sendMailAttempts = 0;
-let sendMailImplementation = async () => ({});
-const emailServicePath = path.resolve(__dirname, '../src/utils/emailService.js');
-const originalLoad = Module._load;
-Module._load = function (request, parent, isMain) {
-  if (request === '../config/mailer' && parent.filename === emailServicePath) {
-    return {
-      sendMail: async (mail) => {
-        sentMail = mail;
-        sendMailAttempts += 1;
-        return sendMailImplementation(mail);
-      },
-    };
-  }
-  return originalLoad.call(this, request, parent, isMain);
+const mockResend = (response) => {
+  sentRequest = undefined;
+  global.fetch = async (url, options) => {
+    sentRequest = { url, ...options };
+    return new Response(JSON.stringify(response.body), { status: response.status });
+  };
 };
 
 test.afterEach(() => {
@@ -33,11 +23,9 @@ test.afterEach(() => {
 
 test('sends an email when frontend order fields are missing or malformed', async () => {
   process.env.BUSINESS_EMAIL_1 = 'orders@example.test';
-  process.env.BUSINESS_EMAIL_2 = '';
-  process.env.EMAIL_USER = 'sender@example.test';
-  sentMail = undefined;
-  sendMailAttempts = 0;
-  sendMailImplementation = async () => ({});
+  process.env.RESEND_API_KEY = 'test-api-key';
+  process.env.EMAIL_FROM = 'Pranav Foods <orders@pranavpureblends.com>';
+  mockResend({ status: 200, body: { id: 'email_123' } });
 
   const result = await sendOrderNotificationEmail({
     customerName: { unexpected: true },
@@ -58,11 +46,9 @@ test('sends an email when frontend order fields are missing or malformed', async
 
 test('includes available item values safely and omits malformed amounts', async () => {
   process.env.BUSINESS_EMAIL_1 = 'orders@example.test';
-  process.env.BUSINESS_EMAIL_2 = '';
-  process.env.EMAIL_USER = 'sender@example.test';
-  sentMail = undefined;
-  sendMailAttempts = 0;
-  sendMailImplementation = async () => ({});
+  process.env.RESEND_API_KEY = 'test-api-key';
+  process.env.EMAIL_FROM = 'orders@pranavpureblends.com';
+  mockResend({ status: 200, body: { id: 'email_456' } });
 
   const result = await sendOrderNotificationEmail({
     orderId: 'ORD-1',
@@ -105,26 +91,4 @@ test('reports missing Resend configuration without making an API request', async
   assert.match(result.message, /RESEND_API_KEY/);
   assert.match(result.message, /EMAIL_FROM/);
   assert.equal(sentRequest, undefined);
-});
-
-test('retries a transient SMTP connection timeout', async () => {
-  process.env.BUSINESS_EMAIL_1 = 'orders@example.test';
-  process.env.BUSINESS_EMAIL_2 = '';
-  process.env.EMAIL_USER = 'sender@example.test';
-  sentMail = undefined;
-  sendMailAttempts = 0;
-  sendMailImplementation = async () => {
-    if (sendMailAttempts === 1) {
-      const error = new Error('Connection timeout');
-      error.code = 'ETIMEDOUT';
-      error.command = 'CONN';
-      throw error;
-    }
-    return {};
-  };
-
-  const result = await sendOrderNotificationEmail({});
-
-  assert.equal(result.success, true);
-  assert.equal(sendMailAttempts, 2);
 });
