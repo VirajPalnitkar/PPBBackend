@@ -7,6 +7,7 @@ const connectDB = require('./config/db');
 const orderRoutes = require('./routes/orderRoutes');
 const productRoutes = require('./routes/productRoutes');
 const errorHandler = require('./middleware/errorHandler');
+const { sendOrderNotificationEmail } = require('./utils/emailService');
 
 const app = express();
 
@@ -81,12 +82,20 @@ app.post('/api/payment/create-order', async (req, res) => {
 // Verify Razorpay Payment
 app.post('/api/payment/verify', async (req, res) => {
   try {
+    const requestBody =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? req.body
+        : {};
     const {
       razorpay_order_id,
       razorpay_payment_id,
       razorpay_signature,
       orderData
-    } = req.body;
+    } = requestBody;
+    const safeOrderData =
+      orderData && typeof orderData === 'object' && !Array.isArray(orderData)
+        ? orderData
+        : {};
 
     // Verify signature
     const expectedSignature = crypto
@@ -113,14 +122,14 @@ app.post('/api/payment/verify', async (req, res) => {
 
     // Payment is verified, save order to database
     const order = {
-      id: orderData.orderId,
+      id: safeOrderData.orderId || razorpay_order_id,
       razorpay_order_id: razorpay_order_id,
       razorpay_payment_id: razorpay_payment_id,
-      items: orderData.items,
-      customerInfo: orderData.customerInfo,
+      items: safeOrderData.items,
+      customerInfo: safeOrderData.customerInfo,
       date: new Date().toISOString(),
       status: 'completed',
-      total: orderData.total,
+      total: safeOrderData.total,
       paymentMethod: 'razorpay',
       paymentStatus: 'paid'
     };
@@ -128,13 +137,29 @@ app.post('/api/payment/verify', async (req, res) => {
     // Here you would save the order to your database
     // await saveOrderToDatabase(order);
 
-    console.log('Payment verified and order saved:', order.id);
+    console.log('Payment verified:', order.id);
+
+    const customerInfo =
+      safeOrderData.customerInfo && typeof safeOrderData.customerInfo === 'object'
+        ? safeOrderData.customerInfo
+        : {};
+    const emailResult = await sendOrderNotificationEmail({
+      customerName: customerInfo.name,
+      customerEmail: customerInfo.email,
+      customerPhone: customerInfo.phone,
+      orderId: order.id,
+      items: safeOrderData.items,
+      total: safeOrderData.total,
+      shippingAddress: customerInfo.address,
+    });
 
     res.json({
       success: true,
       message: 'Payment verified successfully',
       order_id: order.id,
-      payment_id: razorpay_payment_id
+      payment_id: razorpay_payment_id,
+      emailSent: emailResult.success,
+      emailMessage: emailResult.message
     });
 
   } catch (error) {

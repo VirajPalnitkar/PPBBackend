@@ -1,5 +1,57 @@
 const transporter = require('../config/mailer');
 
+const getText = (value) => {
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return '';
+};
+
+const escapeHtml = (value) =>
+  getText(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const formatMoney = (value) =>
+  typeof value === 'number' && Number.isFinite(value) ? `$${value.toFixed(2)}` : '';
+
+const formatItemRow = (item) => {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    return '';
+  }
+
+  const name = escapeHtml(item.productName || item.name);
+  const quantity =
+    typeof item.quantity === 'number' && Number.isFinite(item.quantity)
+      ? escapeHtml(item.quantity)
+      : '';
+  const price = formatMoney(item.price);
+  const subtotal =
+    typeof item.price === 'number' &&
+    Number.isFinite(item.price) &&
+    typeof item.quantity === 'number' &&
+    Number.isFinite(item.quantity)
+      ? formatMoney(item.price * item.quantity)
+      : '';
+
+  if (!name && !quantity && !price && !subtotal) {
+    return '';
+  }
+
+  return `<tr>
+    <td>${name}</td>
+    <td>${quantity}</td>
+    <td>${price}</td>
+    <td>${subtotal}</td>
+  </tr>`;
+};
+
 /**
  * Send order notification email to business only
  * Catches and logs errors without throwing, so app won't crash
@@ -8,6 +60,10 @@ const transporter = require('../config/mailer');
  */
 const sendOrderNotificationEmail = async (orderData) => {
   try {
+    const data =
+      orderData && typeof orderData === 'object' && !Array.isArray(orderData)
+        ? orderData
+        : {};
     const {
       customerName,
       customerEmail,
@@ -16,29 +72,13 @@ const sendOrderNotificationEmail = async (orderData) => {
       total,
       shippingAddress,
       customerPhone,
-    } = orderData;
-
-    // Validate required fields
-    if (!customerName || !customerEmail || !orderId || !items || !total || !shippingAddress) {
-      console.warn('Missing required fields for order notification email:', {
-        customerName: !!customerName,
-        customerEmail: !!customerEmail,
-        orderId: !!orderId,
-        items: !!items,
-        total: !!total,
-        shippingAddress: !!shippingAddress,
-      });
-      return {
-        success: false,
-        message: 'Missing required fields for email',
-      };
-    }
+    } = data;
 
     // Get business email addresses from environment
     const businessEmails = [
       process.env.BUSINESS_EMAIL_1,
       process.env.BUSINESS_EMAIL_2,
-    ].filter(Boolean); // Filter out any undefined/null values
+    ].filter((email) => typeof email === 'string' && email.trim());
 
     if (businessEmails.length === 0) {
       console.warn('Business email addresses not configured in environment variables');
@@ -48,37 +88,47 @@ const sendOrderNotificationEmail = async (orderData) => {
       };
     }
 
-    // Format items for HTML display
-    const itemsHtml = items
-      .map(
-        (item) =>
-          `<tr>
-            <td>${item.productName}</td>
-            <td>${item.quantity}</td>
-            <td>$${item.price.toFixed(2)}</td>
-            <td>$${(item.price * item.quantity).toFixed(2)}</td>
-          </tr>`
-      )
+    const address =
+      shippingAddress && typeof shippingAddress === 'object' && !Array.isArray(shippingAddress)
+        ? shippingAddress
+        : {};
+    const itemRows = Array.isArray(items) ? items.map(formatItemRow).filter(Boolean) : [];
+    const itemsHtml = itemRows.length
+      ? itemRows.join('')
+      : '<tr><td colspan="4">Item details were not provided.</td></tr>';
+    const addressHtml = ['street', 'city', 'state', 'postalCode', 'country']
+      .map((field) => escapeHtml(address[field]))
+      .filter(Boolean)
+      .join('<br>');
+    const orderIdText = getText(orderId).replace(/[\r\n]/g, '');
+    const customerDetails = [
+      ['Name', customerName],
+      ['Email', customerEmail],
+      ['Phone', customerPhone],
+    ]
+      .map(([label, value]) => {
+        const text = escapeHtml(value);
+        return text ? `<strong>${label}:</strong> ${text}<br>` : '';
+      })
+      .filter(Boolean)
       .join('');
 
     // Prepare mail options - ONLY send to business emails
     const mailOptions = {
       from: `"Pranav Foods" <${process.env.EMAIL_USER}>`,
-      to: businessEmails.join(', '), // Send ONLY to business emails
-      subject: `New Order Received - Order #${orderId}`,
+      to: businessEmails.map((email) => email.trim()).join(', '),
+      subject: orderIdText
+        ? `New Order Received - Order #${orderIdText}`
+        : 'New Order Notification',
       html: `
         <h2>New Order Notification</h2>
         <p>A new order has been received and requires attention.</p>
         
         <h3>Customer Information:</h3>
-        <p>
-          <strong>Name:</strong> ${customerName}<br>
-          <strong>Email:</strong> ${customerEmail}<br>
-          <strong>Phone:</strong> ${customerPhone || 'Not provided'}
-        </p>
+        <p>${customerDetails || 'Customer details were not provided.'}</p>
 
         <h3>Order Details:</h3>
-        <p><strong>Order ID:</strong> ${orderId}</p>
+        ${orderIdText ? `<p><strong>Order ID:</strong> ${escapeHtml(orderIdText)}</p>` : ''}
         <table border="1" cellpadding="10" style="border-collapse: collapse;">
           <thead>
             <tr style="background-color: #f2f2f2;">
@@ -93,14 +143,14 @@ const sendOrderNotificationEmail = async (orderData) => {
           </tbody>
         </table>
         
-        <p style="margin-top: 20px;"><strong>Total Amount:</strong> $${total.toFixed(2)}</p>
+        ${
+          typeof total === 'number' && Number.isFinite(total)
+            ? `<p style="margin-top: 20px;"><strong>Total Amount:</strong> ${formatMoney(total)}</p>`
+            : ''
+        }
 
         <h3>Shipping Address:</h3>
-        <p>
-          ${shippingAddress.street}<br>
-          ${shippingAddress.city}, ${shippingAddress.state} ${shippingAddress.postalCode}<br>
-          ${shippingAddress.country}
-        </p>
+        <p>${addressHtml || 'Shipping address was not provided.'}</p>
         
         <p style="margin-top: 20px; color: #666;"><em>Please log into your admin panel to process this order.</em></p>
       `,
@@ -109,7 +159,9 @@ const sendOrderNotificationEmail = async (orderData) => {
     // Send email
     await transporter.sendMail(mailOptions);
 
-    console.log(`Order notification email sent successfully for Order ID: ${orderId}`);
+    console.log(
+      `Order notification email sent successfully${orderIdText ? ` for Order ID: ${orderIdText}` : ''}`
+    );
     return {
       success: true,
       message: 'Order notification email sent to business',
